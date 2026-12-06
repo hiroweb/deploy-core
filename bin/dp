@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() { printf 'dp: %s\n' "$*" >&2; exit 1; }
+if [[ ${1-} == --help && $# == 1 ]]; then
+    cat <<'HELP'
+Usage:
+  dp --help | --version
+  dp ENV dry-run|apply [--branch=BRANCH | --commit=SHA]
+  dp history ENV
+  dp rollback ENV --commit=SHA [--restore-delete]
+HELP
+    exit
+fi
+
+# Ignore ambient Git context. Select the closest Git worktree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+entry=$(realpath -- "${BASH_SOURCE[0]}")
+if [[ $entry == */deploy-core/bin/dp ]]; then
+    root=$(dirname "$(dirname "$(dirname "$entry")")")
+else
+    root=$(git rev-parse --show-toplevel 2>/dev/null) || die 'Run inside a project Git worktree'
+    # A subdirectory inside the core submodule still belongs to its project.
+    if [[ $root == */deploy-core ]]; then
+        super=$(git -C "$root" rev-parse --show-superproject-working-tree)
+        root=${super:-$root}
+    fi
+fi
+[[ $(git -C "$root" rev-parse --show-toplevel 2>/dev/null) == "$root" ]] || die 'Could not identify the project root'
+pin=$(git -C "$root" ls-tree HEAD -- deploy-core)
+[[ $pin =~ ^160000\ commit\ ([0-9a-f]{40})[[:space:]]deploy-core$ ]] || die 'Project HEAD must record the deploy-core/ submodule'
+sha=${BASH_REMATCH[1]}
+core=$root/deploy-core
+[[ -e $core/.git && ! -L $core && -x $core/bin/dp ]] || die 'Initialize deploy-core with git submodule update --init -- deploy-core'
+[[ $(git -C "$core" rev-parse HEAD) == "$sha" ]] || die 'deploy-core differs from the fixed SHA; run git submodule update --init -- deploy-core'
+[[ -z $(git -C "$core" status --porcelain --untracked-files=no) ]] || die 'deploy-core has tracked changes'
+# A PATH copy only discovers the project. Its fixed CLI parses the operations.
+if [[ $entry != "$core/bin/dp" ]]; then
+    exec "$core/bin/dp" "$@"
+fi
+[[ -f $root/deploy.yaml && ! -L $root/deploy.yaml ]] || die 'Missing regular deploy.yaml at the project root'
+[[ -x $core/vendor/bin/dep && -f $core/vendor/autoload.php ]] || die 'Run composer install --working-dir=deploy-core'
+export DEPLOY_CORE_PROJECT=$root DEPLOYER_NO_UPDATE=1 DEPLOYER_NO_TELEMETRY=1
+if [[ ${1-} == --version && $# == 1 ]]; then
+    printf 'deploy-core %s\n' "$sha"
+    exec "$core/vendor/bin/dep" -f "$core/recipe/project.php" --version
+fi
+
+[[ $# -ge 2 ]] || die 'Expected an environment and operation; see dp --help'
+case $1 in
+    history|rollback) operation=$1; environment=$2 ;;
+    *) environment=$1; operation=$2
+       [[ $operation == dry-run || $operation == apply ]] || die "Invalid operation order; see dp --help" ;;
+esac
+shift 2
+[[ $environment =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || die 'Invalid environment'
+options=()
+selection=
+restore_delete=false
+for argument do
+    case $operation:$argument in
+        dry-run:--branch=?*|apply:--branch=?*|dry-run:--commit=?*|apply:--commit=?*|rollback:--commit=?*)
+            [[ -z $selection ]] || die 'Specify only one branch or commit'
+            selection=$argument
+            ;;
+        rollback:--restore-delete)
+            [[ $restore_delete == false ]] || die 'Duplicate --restore-delete'
+            restore_delete=true
+            options+=(--restore-delete)
+            ;;
+        *) die "Invalid argument: $argument" ;;
+    esac
+done
+case $operation in
+    dry-run) task=preview ;;
+    apply) task=deploy ;;
+    history) task=history ;;
+    rollback)
+        task=rollback
+        [[ $selection == --commit=* ]] || die 'Rollback requires --commit=SHA'
+        selection=--restore=${selection#*=}
+        ;;
+    *) die "Unknown operation: $operation" ;;
+esac
+if [[ -n $selection ]]; then options+=("$selection"); fi
+
+cd "$root"
+project_umask=$(umask)
+umask 077
+project_id=$(printf '%s' "$root" | sha256sum)
+state=${XDG_STATE_HOME:-$HOME/.local/state}/deploy-core/${project_id%% *}
+mkdir -p -- "$state"
+if [[ $operation == apply || $operation == rollback ]]; then
+    exec 9>"$state/mutation.lock"
+    flock -n 9 || die 'Another deployment is running for this project'
+fi
+log=$(mktemp -- "$state/$environment-$operation-XXXXXXXX.log")
+umask "$project_umask"
+printf 'Log: %s\n' "$log"
+printf 'Started: %s  User: %s  Environment: %s\n' "$(date -u +%FT%TZ)" "$(id -un)" "$environment" | tee -a "$log"
+set +e
+"$core/vendor/bin/dep" -f "$core/recipe/project.php" "direct:$task" "$environment" "${options[@]}" 2>&1 | tee -a "$log"
+result=("${PIPESTATUS[@]}")
+if (( result[0] != 0 )); then exit "${result[0]}"; fi
+exit "${result[1]}"

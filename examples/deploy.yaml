@@ -1,0 +1,36 @@
+# Copy to the project root as deploy.yaml and review every path and policy.
+protect: [customer-media, backups]
+# Optional shell commands run inside the isolated artifact directory.
+build: null
+check: null
+php_lint: null
+submodules: []
+mappings:
+  web:
+    source: public
+    destination: '{{root}}/public'
+    exclude: ['**/*.log']
+    # Deletion requires opt-in here and on the environment.
+    delete: true
+  config:
+    source: config
+    destination: '{{root}}/config'
+    include: ['*.php']
+environments:
+  staging:
+    ssh: {host: example-staging}
+    root: /home/example/sites/example-staging
+    branch: main
+    allow_branch: true
+    allow_commit: true
+    commit_scope: all
+    confirmation: 'yes'
+    mappings:
+      config: {enabled: false}
+  production:
+    ssh: {host: example-production}
+    root: /home/example/sites/example-production
+    branch: main
+    delete: true
+    rollback: true
+    confirmation: phrase

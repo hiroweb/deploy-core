@@ -1,0 +1,64 @@
+name: deploy-core integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker SSH and rsync integration
+        run: bash tests/docker.sh
+
+  docker-php-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare host dependencies
+        run: |
+          php -v
+          composer install --no-interaction --prefer-dist --no-progress
+          sudo apt-get update
+          sudo apt-get install -y rsync openssh-client
+          docker pull php:8.3-cli-bookworm
+      - name: Actual Docker PHP lint with isolated SSH server
+        shell: bash
+        run: |
+          set -euo pipefail
+          keys=$(mktemp -d)
+          server="deploy-lint-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            docker rm -f "$server" >/dev/null 2>&1 || true
+            rm -rf -- "$keys"
+          }
+          trap cleanup EXIT
+          ssh-keygen -q -t ed25519 -N '' -f "$keys/id_ed25519"
+          docker build --target server -f tests/Dockerfile -t "$server" .
+          docker run -d --name "$server" -p 127.0.0.1::22 \
+            -v "$keys/id_ed25519.pub:/run/test-client.pub:ro" "$server"
+          export POC_SSH_HOST=127.0.0.1
+          POC_SSH_PORT=$(docker port "$server" 22/tcp | cut -d: -f2)
+          export POC_SSH_PORT POC_SSH_KEY="$keys/id_ed25519" POC_KNOWN_HOSTS="$keys/known_hosts"
+          export POC_DOCKER_PHP_LINT=1 DEPLOYER_NO_UPDATE=1 DEPLOYER_NO_TELEMETRY=1
+          host_key=''
+          for attempt in {1..30}; do
+            if host_key=$(docker exec "$server" cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null); then
+              if ssh-keyscan -T 1 -p "$POC_SSH_PORT" 127.0.0.1 >/dev/null 2>&1; then break; fi
+            fi
+            sleep 1
+          done
+          [[ "$host_key" == ssh-ed25519\ * ]]
+          printf '[127.0.0.1]:%s %s\n' "$POC_SSH_PORT" "$host_key" > "$POC_KNOWN_HOSTS"
+          bash tests/project.sh

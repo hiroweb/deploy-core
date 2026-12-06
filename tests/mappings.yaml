@@ -1,0 +1,10 @@
+config:
+  direct_mappings:
+    web:
+      source: dist
+      destination: '{{direct_root}}/html'
+      exclude:
+        - '**/*.log'
+    config:
+      source: config
+      destination: '{{direct_root}}/config'

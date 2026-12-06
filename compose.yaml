@@ -1,0 +1,23 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+      target: server
+    volumes:
+      - ${POC_TEST_DIR:?use tests/docker.sh}/id_ed25519.pub:/run/test-client.pub:ro
+  controller:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+      target: controller
+    environment:
+      POC_SSH_HOST: server
+      POC_SSH_PORT: "22"
+      POC_SSH_KEY: /keys/id_ed25519
+      POC_KNOWN_HOSTS: /keys/known_hosts
+      DEPLOYER_NO_UPDATE: "1"
+      DEPLOYER_NO_TELEMETRY: "1"
+    volumes:
+      - ${POC_TEST_DIR:?use tests/docker.sh}/source:/source:ro
+      - ${POC_TEST_DIR:?use tests/docker.sh}:/keys:ro

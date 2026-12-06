@@ -1,0 +1,7 @@
+{
+  "name": "deploy-core-vite-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {"build": "node build.cjs"},
+  "devDependencies": {"vite": "7.3.8"}
+}

@@ -1,0 +1,58 @@
+# Copy to the project root as deploy.yaml. See docs/laravel.md before use.
+data_scope: root
+protect: ['*.sqlite', '*.sqlite-*', '*.sqlite3', '*.sqlite3-*']
+protect_paths:
+  - storage
+  - bootstrap/cache
+  - public/storage
+  - public/.well-known
+  - public/hot
+build: |
+  set -eu
+  cd src
+  test -f composer.lock
+  composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader --no-scripts
+  PUPPETEER_SKIP_DOWNLOAD=true npm ci --no-audit --no-fund
+  npm run build
+check: |
+  set -eu
+  cd src
+  composer check-platform-reqs --no-dev
+  test -s vendor/autoload.php
+  test -s public/build/manifest.json
+post_deploy: |
+  set -eu
+  php artisan config:clear
+  php artisan route:clear
+  php artisan event:clear
+  php artisan view:clear
+  php artisan package:discover --ansi
+mappings:
+  app:
+    source: src
+    destination: '{{root}}'
+    include:
+      - artisan
+      - composer.json
+      - composer.lock
+      - 'app/**'
+      - 'bootstrap/**'
+      - 'config/**'
+      - 'database/**'
+      - 'public/**'
+      - 'resources/**'
+      - 'routes/**'
+      - 'vendor/**'
+      - 'public/build/**'
+    # Only these generated directories are reconciled with deletion.
+    delete_paths: [vendor, public/build]
+    delete: true
+environments:
+  production:
+    ssh: {host: example-laravel, user: deploy}
+    root: /var/www/html/example-laravel
+    branch: main
+    allow_commit: true
+    confirmation: phrase
+    delete: true
+    rollback: true
