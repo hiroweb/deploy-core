@@ -21,16 +21,16 @@
 
 ## サーバーの事前確認
 
-実機の権限確認が済むまで apply は保留してください。root 接続や root 所有の既存配置から移行する場合は、専用の非 root 接続と権限設計が必要です。
+実機の権限確認が済むまで apply は保留してください。非 root 接続を推奨します。サーバーがすでに許可している root 接続を利用する場合、転送ファイル、履歴、キャッシュが root 所有になることがあります。Apache や PHP の実行ユーザーに必要なアクセス権限と、接続ユーザーを変更する場合の履歴の読み取り・追記権限を確認してください。
 
-1. 専用非 root SSH ユーザーとホスト鍵を用意します。SSH で `id`、`command -v bash rsync tar sha256sum stat realpath find findmnt php`、対象の `realpath -e`、`findmnt --target`、`namei -l`、必要なら `getfacl` を確認します。管理領域で読み取り・探索・書き込みが可能で、新規配置ファイルも Apache が読めるようにグループ・umask・既定 ACL を確認します。配置後コマンドを実行するユーザーに必要な `bootstrap/cache/` と `storage/framework/views/` の権限も確認します。
+1. 利用する SSH ユーザーとホスト鍵を確認します。SSH で `id`、`command -v bash rsync tar sha256sum stat realpath find findmnt php`、対象の `realpath -e`、`findmnt --target`、`namei -l`、必要なら `getfacl` を確認します。管理領域で読み取り・探索・書き込みが可能で、新規配置ファイルも Apache が読めるようにグループ・umask・既定 ACL を確認します。配置後コマンドを実行するユーザーに必要な `bootstrap/cache/` と `storage/framework/views/` の権限も確認します。
 2. 管理者が `apachectl -t`、`apachectl -S`、`apachectl -M` と PHP の実行方式・拡張を確認します。`php -v`、`php --ini`、`php -m` は CLI の確認です。mod_php または FPM の設定、`public/` の DocumentRoot、OPcache の再検証、アップロード用拡張も照合します。
 3. `public/storage` のリンク先、ランタイムディレクトリ、ACME、マウント、永続データの実際の場所を確認します。とくに従来保護されていたネストした業務用 `data/` は、コードやパッケージの同名ディレクトリと区別して `protect_paths` に列挙します。初回配置前に、アプリルート、runtime ディレクトリ、`.env`、DB を別途用意します。
 4. 既存スクリプトと `dp` は排他を共有しません。切替中は既存スクリプトを止め、前回の成功 SHA、アプリと依存・アセット、必要な DB のバックアップを確保します。
 
 ## 案件への組み込み
 
-サンプルの `production.root` を `/var/www/html/example-laravel` にし、`ssh.host` と `ssh.user` を専用の設定に置き換えます。承認後、GitHub の main から取得できる40桁の SHA を指定します。
+サンプルの `production.root` を `/var/www/html/example-laravel` にし、`ssh.host` と `ssh.user` を利用する接続先の設定に置き換えます。`post_deploy` は SSH 接続ユーザーとして開始します。root 接続で Artisan を別の既存ユーザーとして実行する場合は、案件の `post_deploy` に `runuser -u www-data -- php artisan package:discover --ansi` のように指定できます。承認後、GitHub の main から取得できる40桁の SHA を指定します。
 
 ```bash
 dp production dry-run --commit="$sha"

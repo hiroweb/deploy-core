@@ -41,4 +41,5 @@ printf 'server %s\n' "$host_key" > "$POC_TEST_DIR/known_hosts"
     find deploy.php recipe tests -name "*.php" -print0 | xargs -0 -n1 php -l
     bash tests/integration.sh
     bash tests/project.sh
+    POC_SSH_USER=root POC_REMOTE_BASE=/srv/root-project-sites bash tests/project.sh
 '

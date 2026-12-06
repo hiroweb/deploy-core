@@ -28,6 +28,14 @@ reject() {
         exit 1
     fi
 }
+check_root_warning() {
+    local warning='WARNING: Remote SSH commands run as root.'
+    if [[ $user == root ]]; then
+        [[ $1 == *"$warning"* ]]
+    else
+        [[ $1 != *"$warning"* ]]
+    fi
+}
 
 mkdir "$scratch/bin" "$scratch/core" "$scratch/content" "$scratch/project"
 cp "$core/bin/dp" "$scratch/bin/dp"
@@ -183,6 +191,7 @@ mv config.saved deploy.yaml
 
 before=$(remote 'tar --sort=name -cf - . | sha256sum')
 preview=$(dp production dry-run) || { printf "%s\n" "$preview"; exit 1; }
+check_root_warning "$preview"
 [[ $preview == *"Changes:"* && $preview == *"PHP CHECK:"* && $preview == *index.php* ]]
 [[ $(remote 'tar --sort=name -cf - . | sha256sum') == "$before" ]]
 reject dp production apply --branch=main
@@ -190,7 +199,9 @@ reject bash -c 'printf "y\n" | dp production apply'
 remote 'test ! -e production/theme/index.php
     test ! -e production/.direct-history; test ! -e production/.direct-lock'
 
-printf 'deploy production %s\n' "$first" | dp production apply
+applied=$(printf 'deploy production %s\n' "$first" | dp production apply) ||
+    { printf '%s\n' "$applied"; exit 1; }
+check_root_warning "$applied"
 remote 'grep -q first production/theme/index.php
     test -s production/theme/dist/manifest.json
     grep -q pinned production/theme/dist/assets/*.js
@@ -201,7 +212,9 @@ remote 'grep -q first production/theme/index.php
     test "$(cat production/theme/.env.local)" = secret
     test "$(cat production/theme/live.sql)" = db
     test -f production/plugins/unmanaged.php'
-dp history production | grep "success $first" >/dev/null
+first_history=$(dp history production)
+check_root_warning "$first_history"
+[[ $first_history == *"success $first"* ]]
 
 printf '<?php echo "second";\n' > theme/index.php
 git rm -q theme/old.php
@@ -213,7 +226,9 @@ printf '<?php echo "dirty";\n' > theme/index.php
 printf 'deploy production %s\n' "$second" | dp production apply
 remote 'grep -q second production/theme/index.php; test ! -e production/theme/old.php'
 reject dp rollback production --commit="$first"
-printf 'rollback production %s\n' "$first" | dp rollback production --commit="$first" --restore-delete
+rolled_back=$(printf 'rollback production %s\n' "$first" | dp rollback production --commit="$first" --restore-delete) ||
+    { printf '%s\n' "$rolled_back"; exit 1; }
+check_root_warning "$rolled_back"
 remote 'grep -q first production/theme/index.php; test -f production/theme/old.php; test -f production/plugins/unmanaged.php'
 dp history production | grep "rollback-overlay $first" >/dev/null
 
