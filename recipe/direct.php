@@ -379,7 +379,6 @@ function directSnapshot(array $mappings): string
         $path = quote($destination);
         $command = <<<SH
             set -euo pipefail
-            test "\$(id -u)" -ne 0
             test -d $path && test -w $path
             test "\$(realpath -e -- $path)" = $path
             filesystem=\$(findmnt --target $path --noheadings --output FSTYPE)
@@ -484,12 +483,19 @@ function directInspect(string $work, array $mappings): void
     }
 }
 
+function directWarnRoot(): void
+{
+    if (run('id -u') === '0') {
+        writeln('<comment>WARNING: Remote SSH commands run as root. File ownership may change, and post_deploy commands run with full privileges.</comment>');
+    }
+}
+
 function directHistoryFile(string $root): string
 {
     $path = quote($root);
     $history = "$root/.direct-history";
     $file = quote($history);
-    run("test \"\$(id -u)\" -ne 0 && test -d $path && test \"\$(realpath -e -- $path)\" = $path && "
+    run("test -d $path && test \"\$(realpath -e -- $path)\" = $path && "
         . "test ! -L $file && { test ! -e $file || { test -f $file && test \"\$(stat -c %h -- $file)\" = 1; }; }");
 
     return $history;
@@ -559,6 +565,7 @@ function directDeploy(string $mode): void
         $artifact = directArtifact($work, $mappings);
         writeln("Target: " . currentHost()->getAlias() . " $sha");
 
+        directWarnRoot();
         if (!$previewOnly) {
             $history = directHistoryFile($root);
             run('mkdir -- ' . quote($lock));
@@ -633,6 +640,7 @@ foreach (['preview', 'apply', 'deploy', 'rollback'] as $mode) {
 
 task('direct:history', function () {
     directGuard();
+    directWarnRoot();
     $file = quote(directHistoryFile(get('direct_root')));
     writeln(run("if test -f $file; then cat -- $file; fi"));
 });
@@ -643,7 +651,8 @@ task('direct:local', function () {
 });
 task('direct:remote', function () {
     directGuard();
-    run('test "$(id -u)" -ne 0 && test "$(id -un)" = ' . quote(get('poc_user', 'deploy')));
+    run('test "$(id -un)" = ' . quote(get('poc_user', 'deploy')));
+    directWarnRoot();
     writeln('remote-ok');
 });
 task('direct:smoke', ['direct:local', 'direct:remote']);

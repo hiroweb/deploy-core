@@ -4,7 +4,7 @@ Deployer 8.0.5、Git、SSH、rsync を使う直接配置用 Recipe です。案�
 
 ## 案件への導入と更新
 
-実行側は Linux または WSL を想定しています。Bash、Git、OpenSSH、rsync、PHP 8.3 以上（curl 拡張を含む）、Composer、GNU tar/coreutils、util-linux の `flock` が必要です。案件のビルドや検査に応じて Node/npm、Docker などを用意します。サーバー側の非 root ユーザーには SSH、rsync、Bash、GNU tar/coreutils/findutils、`findmnt` と、事前に作成した配置先への権限が必要です。
+実行側は Linux または WSL を想定しています。Bash、Git、OpenSSH、rsync、PHP 8.3 以上（curl 拡張を含む）、Composer、GNU tar/coreutils、util-linux の `flock` が必要です。案件のビルドや検査に応じて Node/npm、Docker などを用意します。サーバー側の SSH 接続ユーザーには rsync、Bash、GNU tar/coreutils/findutils、`findmnt` と、事前に作成した配置先への権限が必要です。
 
 以下は新規案件での例です。既存のクローンでは Submodule の初期化から始めます。
 
@@ -73,6 +73,8 @@ dp rollback production --commit=<完全SHA> --restore-delete
 | `protect_paths` | 環境の `root` 相対で保護するファイルまたはディレクトリ。正確なパスの一覧を指定し、先頭・末尾のスラッシュ、`.` / `..`、ワイルドカードは使えません。ディレクトリの配下も保護し、その内側へのマッピングを拒否します。 |
 | `data_scope` | `basename`（既定）は全階層の `data` を保護します。`root` はこの既定ルールだけを環境ルート直下の `data` に限定します。既存のネストした業務データは、切替前に `protect_paths` へ列挙してください。`protect: [data]` があれば引き続き全階層で保護されます。 |
 
+SSH 接続ユーザーは案件側で選択します。権限を必要最小限に絞れる非 root ユーザーを推奨します。サーバーがすでに許可している root 接続も利用でき、リモートの実効 UID が `0` の場合は CLI に警告を表示します。転送や `post_deploy` は SSH 接続ユーザーの権限で動き、新規ファイルや配置後に生成したキャッシュは root 所有になり得ます。`.direct-history` は新規作成時に `umask 077` が適用されるため、接続ユーザーを切り替える前に配置先の更新権限と履歴の読み取り・追記権限を確認してください。サーバーの SSH 設定やアカウントの管理は案件側で行います。
+
 include/exclude はマッピングのルート相対で、`*` と `?` は同一階層、`**/` はゼロ階層以上に一致します。allowlist は通過用ディレクトリを保持します。除外を優先します。既定で保護される名前は `uploads`、`data`、`nfs`、`.git*`、`.env*`、`deploy-core`、`deploy.yaml`、`node_modules`、`wp-config.php`、`*.sql`、`*.sql.gz`、`*.pem`、`*.key`、`authorized_keys`、`.ssh`、Recipe の履歴とロックです。業務データ、DB ダンプ、認証情報、NFS の実際の保管先は配置範囲から外すか追加保護で明示します。名前・パスによる保護は加算され、include や削除許可より優先されます。転送・削除・成果物の指紋・サーバーのスナップショットと再照合に適用されます。管理範囲の symlink、特殊ファイル、サーバー側 hardlink、保護されていないマウントと NFS 上の転送先を拒否します。
 
 WordPress の独自テーマや子テーマのビルドは、ロックファイルをコミットした上で、たとえば `THEME_SLUG=child-theme npm ci && THEME_SLUG=child-theme npm run build && test -f wp-content/themes/child-theme/dist/manifest.json` を指定します。Node/npm と Vite のバージョンは案件側で固定します。既製テーマを使う場合はビルドを省略し、管理する `mu-plugins` などだけをマッピングします。削除ありのマッピングは専用の個別フォルダーに限り、親テーマや共有ディレクトリは範囲から外します。
@@ -90,7 +92,7 @@ Laravel は [設定サンプル](examples/deploy.laravel.yaml) を使い、`src/
 
 ## 実サーバー導入前の確認
 
-共用サーバーへの導入は案件ごとに別途承認を得て、対象の非 root SSH アカウントで次を読み取り専用で確認します。
+共用サーバーへの導入は案件ごとに別途承認を得て、利用予定の SSH アカウントで次を読み取り専用で確認します。
 
 ```bash
 ssh YOUR_SSH_ALIAS 'id; for c in bash rsync findmnt realpath tar find stat sha256sum mkdir rmdir; do command -v "$c" || exit 1; done; rsync --version; tar --version; findmnt --version'
